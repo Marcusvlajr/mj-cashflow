@@ -1044,7 +1044,7 @@ function viewBackup() {
       <div class="list">${counts.map(([l, n]) => `<div class="row"><div class="grow">${l}</div><b class="num">${n}</b></div>`).join('')}</div>
       <div class="section-title">Zona de perigo</div>
       <button class="btn danger" data-action="wipe">Apagar todos os dados</button>
-      <p class="footer-note">MJ Cashflow v1.2 · funciona offline depois de instalado.</p>`,
+      <p class="footer-note">MJ Cashflow v1.3 · funciona offline depois de instalado.</p>`,
     after() {
       $('#import-file')?.addEventListener('change', importBackup);
     },

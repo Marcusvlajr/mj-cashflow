@@ -321,6 +321,26 @@ function applyMap(map) {
   buildPreview();
 }
 
+// Procura um lançamento já existente equivalente (cada existente casa com uma linha só)
+function findDuplicate(it, ids, byDate, taken) {
+  const byId = ids.get(it.importId);
+  if (byId && !taken.has(byId.id)) { taken.add(byId.id); return { tx: byId, why: 'Mesmo arquivo já importado' }; }
+  const sameVal = (t) => !taken.has(t.id) && t.type === it.type && Math.abs(t.amount - it.amount) < 0.01;
+  // 1) mesma data, mesmo valor e descrição parecida
+  let hit = (byDate.get(it.date) || []).find((t) => sameVal(t) && Importer.similarDesc(t.description, it.desc));
+  if (hit) { taken.add(hit.id); return { tx: hit, why: 'Mesma data, valor e descrição' }; }
+  // 2) mesmo valor com até 3 dias de diferença, mesmo com outra descrição
+  for (const dd of [0, -1, 1, -2, 2, -3, 3]) {
+    hit = (byDate.get(addDays(it.date, dd)) || []).find(sameVal);
+    if (hit) {
+      taken.add(hit.id);
+      const n = Math.abs(dd);
+      return { tx: hit, why: n === 0 ? 'Mesma data e valor' : `Mesmo valor, ${n} dia${n > 1 ? 's' : ''} de diferença` };
+    }
+  }
+  return null;
+}
+
 function buildPreview(keep = false) {
   const tgt = parseTarget(IMP.target);
   const isCard = tgt.kind === 'card';
@@ -330,9 +350,9 @@ function buildPreview(keep = false) {
   const prev = keep ? new Map((IMP.items || []).map((i) => [i.idx, i])) : null;
 
   // índice dos lançamentos existentes para detectar duplicados
-  const ids = new Set(), byDate = new Map();
+  const ids = new Map(), byDate = new Map(), taken = new Set();
   for (const t of S.transactions) {
-    if (t.importId) ids.add(t.importId);
+    if (t.importId) ids.set(t.importId, t);
     const same = isCard ? t.cardId === tgt.id : t.accountId === tgt.id && !t.cardId;
     if (!same) continue;
     if (!byDate.has(t.date)) byDate.set(t.date, []);
@@ -352,14 +372,15 @@ function buildPreview(keep = false) {
     const base = `${IMP.target}:${r.fitid ? 'ofx:' + r.fitid : 'csv:' + r.date + '|' + Importer.descKey(r.desc, 8) + '|' + r.raw}`;
     occ[base] = (occ[base] || 0) + 1;
     const importId = r.fitid ? base : `${base}#${occ[base]}`;
-    const dup = c.kind !== 'skip' && (ids.has(importId) ||
-      (byDate.get(r.date) || []).some((t) => t.type === type && Math.abs(t.amount - amount) < 0.01 && Importer.similarDesc(t.description, r.desc)));
+    const m = c.kind === 'skip' ? null : findDuplicate({ importId, date: r.date, amount, type, desc: r.desc }, ids, byDate, taken);
+    const dup = !!m;
     const suggested = Importer.suggestCategory(r.desc, catType, S.categories, rules);
     const p = prev?.get(idx);
     const same = p && p.kind === c.kind;
     return {
       idx, date: r.date, desc: r.desc || '(sem descrição)', amount, usd: ether ? Math.abs(r.amount) : null,
       kind: c.kind, reason: c.reason, type, catType, importId, dup, suggested,
+      dupOf: m ? m.tx.id : null, dupWhy: m ? m.why : '',
       catId: same && p.touched ? p.catId : suggested, touched: !!(same && p.touched),
       include: same ? p.include : c.kind !== 'skip' && !dup,
     };
@@ -412,7 +433,7 @@ function impRow(i) {
   const isSkip = i.kind === 'skip';
   const sign = isSkip ? '' : i.type === 'receita' ? '+' : '−';
   const badges = [
-    i.dup ? '<span class="badge neg">já existe</span>' : '',
+    i.dup ? `<span class="badge neg">já existe</span>` : '',
     i.kind === 'credito' ? '<span class="badge pos">Estorno · crédito na fatura</span>' : '',
     isSkip ? `<span class="badge neutral">${esc(i.reason)}: ignorado</span>` : '',
   ].join(' ');
@@ -422,7 +443,22 @@ function impRow(i) {
       <div class="grow">
         <div class="imp-top"><span class="title">${esc(i.desc)}</span><b class="num ${i.type === 'receita' ? 'pos' : ''}">${sign}${money(i.amount)}</b></div>
         <div class="sub">${fmtDate(i.date)}${i.usd != null ? ` · US$ ${i.usd.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''} ${badges}</div>
+        ${i.dup ? dupCompare(i) : ''}
         ${isSkip ? '' : `<select class="imp-cat" data-idx="${i.idx}">${catOptions(i.catType, i.catId)}</select>`}
+      </div>
+    </div>`;
+}
+
+function dupCompare(i) {
+  const t = byId('transactions', i.dupOf);
+  if (!t) return '';
+  const m = txMeta(t);
+  return `
+    <div class="dup-box">
+      <div class="dup-why">⚠️ ${esc(i.dupWhy)}. Marque a caixa para importar mesmo assim.</div>
+      <div class="dup-cols">
+        <div><small>No arquivo</small><b>${esc(i.desc)}</b><span>${fmtDate(i.date)}</span><span class="num">${money(i.amount)}</span></div>
+        <div><small>Já existe no app</small><b>${esc(m.title)}</b><span>${fmtDate(t.date)}</span><span class="num">${money(t.amount)}</span>${t.imported ? '<span class="muted">importado</span>' : ''}</div>
       </div>
     </div>`;
 }

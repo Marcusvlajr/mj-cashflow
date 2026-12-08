@@ -1,5 +1,5 @@
 // MJ Cashflow — service worker (funciona offline)
-const CACHE = 'mj-cashflow-v3';
+const CACHE = 'mj-cashflow-v4';
 const ASSETS = [
   './', 'index.html', 'css/styles.css', 'js/db.js', 'js/importer.js', 'js/app.js', 'js/features.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png', 'icons/icon.svg',
