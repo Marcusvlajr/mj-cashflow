@@ -223,10 +223,10 @@ function invoiceDates(card, K) {
   return { close: dateInYM(closeYM, card.closingDay), due: dateInYM(K, card.dueDay) };
 }
 function invoice(card, K) {
-  const items = S.transactions.filter((t) => t.cardId === card.id && t.type === 'despesa' && t.invoiceMonth === K)
+  const items = S.transactions.filter((t) => t.cardId === card.id && (t.type === 'despesa' || t.type === 'receita') && t.invoiceMonth === K)
     .sort((a, b) => b.date.localeCompare(a.date));
   const payments = S.transactions.filter((t) => t.type === 'fatura' && t.cardId === card.id && t.invoiceMonth === K);
-  const total = sum(items);
+  const total = round2(sum(items.filter((t) => t.type === 'despesa')) - sum(items.filter((t) => t.type === 'receita')));
   const paid = sum(payments);
   const { close, due } = invoiceDates(card, K);
   const today = todayISO();
@@ -239,7 +239,8 @@ function invoice(card, K) {
   return { K, items, payments, total, paid, remaining, close, due, status };
 }
 function cardUsed(card) {
-  const purchases = sum(S.transactions.filter((t) => t.cardId === card.id && t.type === 'despesa'));
+  const purchases = sum(S.transactions.filter((t) => t.cardId === card.id && t.type === 'despesa'))
+    - sum(S.transactions.filter((t) => t.cardId === card.id && t.type === 'receita'));
   const payments = sum(S.transactions.filter((t) => t.type === 'fatura' && t.cardId === card.id));
   return round2(Math.max(0, purchases - payments));
 }
@@ -284,6 +285,7 @@ function monthTotals(ym) {
   let inc = 0, exp = 0, incDone = 0, expDone = 0;
   for (const t of S.transactions) {
     if (ymOf(t.date) !== ym) continue;
+    if (t.type === 'receita' && t.cardId) { exp -= t.amount; expDone -= t.amount; continue; } // estorno no cartão
     if (t.type === 'receita') { inc += t.amount; if (t.paid) incDone += t.amount; }
     if (t.type === 'despesa') { exp += t.amount; if (t.paid || t.cardId) expDone += t.amount; }
   }
@@ -292,10 +294,13 @@ function monthTotals(ym) {
 function spentByCategory(ym, type = 'despesa') {
   const m = new Map();
   for (const t of S.transactions) {
-    if (t.type !== type || ymOf(t.date) !== ym) continue;
+    if (ymOf(t.date) !== ym) continue;
+    const credit = t.type === 'receita' && t.cardId; // estorno reduz o gasto da categoria
+    if (type === 'despesa' ? !(t.type === 'despesa' || credit) : (t.type !== 'receita' || credit)) continue;
     const k = t.categoryId || '_none';
-    m.set(k, round2((m.get(k) || 0) + t.amount));
+    m.set(k, round2((m.get(k) || 0) + (credit ? -t.amount : t.amount)));
   }
+  for (const [k, v] of m) if (v <= 0) m.delete(k);
   return m;
 }
 
@@ -403,6 +408,7 @@ function txMeta(t) {
   const card = cardById(t.cardId);
   switch (t.type) {
     case 'receita':
+      if (card) return { avatar: catAvatar(cat), title: t.description || 'Estorno', sub: ['Estorno', `💳 ${card.name}`].join(' · '), sign: '+', cls: 'pos' };
       return { avatar: catAvatar(cat), title: t.description || cat?.name || 'Receita', sub: [cat?.name, acc?.name].filter(Boolean).join(' · '), sign: '+', cls: 'pos' };
     case 'despesa': {
       const where = card ? `💳 ${card.name}` : acc?.name;
@@ -411,7 +417,7 @@ function txMeta(t) {
     case 'transferencia':
       return { avatar: `<div class="avatar">🔁</div>`, title: t.description || 'Transferência', sub: `${accById(t.accountId)?.name || '?'} → ${accById(t.toAccountId)?.name || '?'}`, sign: '', cls: '' };
     case 'fatura':
-      return { avatar: `<div class="avatar">💳</div>`, title: `Pagamento da fatura ${card?.name || ''}`, sub: `${acc?.name || ''} · fatura de ${monthLabel(t.invoiceMonth).toLowerCase()}`, sign: '−', cls: '' };
+      return { avatar: `<div class="avatar">💳</div>`, title: `Pagamento da fatura ${card?.name || ''}`, sub: `${acc?.name || 'Pago fora do app'} · fatura de ${monthLabel(t.invoiceMonth).toLowerCase()}`, sign: '−', cls: '' };
     case 'aplicacao': {
       const inv = invById(t.investmentId);
       return { avatar: `<div class="avatar">📈</div>`, title: `Aplicação · ${inv?.name || 'Investimento'}`, sub: acc?.name || '', sign: '−', cls: '' };
@@ -549,6 +555,7 @@ function viewHome() {
     title: 'MJ Cashflow',
     right: `<button class="icon-btn" data-action="toggle-hide" aria-label="Ocultar valores">${hide ? IC.eyeOff : IC.eye}</button>`,
     html: `
+      ${alertsBanner()}
       <div class="muted small" style="margin:0 4px 10px">${greeting()}! Hoje é ${new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}.</div>
       <div class="hero">
         <div class="label">Patrimônio total</div>
@@ -709,6 +716,10 @@ function viewCard(id) {
           <button class="btn" data-action="pay-invoice" data-id="${c.id}" data-k="${K}" ${inv.remaining <= 0 ? 'disabled style="opacity:.5"' : ''}>Pagar fatura</button>
           <button class="btn secondary" data-action="new-tx" data-type="despesa" data-card="${c.id}">Nova compra</button>
         </div>
+        <div class="btn-row">
+          <button class="btn secondary sm" data-action="ics-invoice" data-id="${c.id}" data-k="${K}">📅 Adicionar ao Calendário</button>
+          <button class="btn secondary sm" data-action="open-import" data-target="card:${c.id}">📥 Importar fatura</button>
+        </div>
       </div>
       <div class="section-title">Lançamentos da fatura</div>
       <div class="list">${inv.items.length ? inv.items.map((t) => txRow(t, { showDate: true })).join('') : empty('🧾', 'Nenhuma compra nesta fatura.')}</div>
@@ -724,13 +735,16 @@ function viewMore() {
     ['#/orcamentos', '📊', 'Orçamentos', 'Limites de gasto por categoria'],
     ['#/metas', '🎯', 'Metas de economia', 'Junte dinheiro para seus objetivos'],
     ['#/relatorios', '📑', 'Relatórios', 'Gastos por categoria e evolução'],
+    ['#/importar', '📥', 'Importar extrato', 'OFX ou CSV do banco e do cartão'],
+    ['#/vencimentos', '📅', 'Vencimentos no Calendário', 'Exportar os vencimentos do mês (.ics)'],
+    ['#/aviso-icone', '🔴', 'Número no ícone do app', 'Contas atrasadas e que vencem hoje'],
     ['#/categorias', '🏷️', 'Categorias', 'Personalize receitas e despesas'],
     ['#/backup', '💾', 'Backup e dados', 'Exportar e restaurar em JSON'],
   ];
   return {
     title: 'Mais',
     html: `<div class="list menu-grid">${items.map(([h, i, t, s]) => `
-      <a class="row" href="${h}" style="text-decoration:none;color:inherit"><div class="avatar">${i}</div>
+      <a class="row" href="${h}" ${h.startsWith('#/importar') ? 'data-action="open-import"' : h === '#/vencimentos' ? 'data-action="ics-month"' : h === '#/aviso-icone' ? 'data-action="badge-setup"' : ''} style="text-decoration:none;color:inherit"><div class="avatar">${i}</div>
       <div class="grow"><div class="title">${t}</div><div class="sub">${s}</div></div><span class="chev">${IC.right}</span></a>`).join('')}</div>
       <p class="footer-note">MJ Cashflow · seus dados ficam somente neste aparelho.</p>`,
   };
@@ -1030,7 +1044,7 @@ function viewBackup() {
       <div class="list">${counts.map(([l, n]) => `<div class="row"><div class="grow">${l}</div><b class="num">${n}</b></div>`).join('')}</div>
       <div class="section-title">Zona de perigo</div>
       <button class="btn danger" data-action="wipe">Apagar todos os dados</button>
-      <p class="footer-note">MJ Cashflow v1.1 · funciona offline depois de instalado.</p>`,
+      <p class="footer-note">MJ Cashflow v1.2 · funciona offline depois de instalado.</p>`,
     after() {
       $('#import-file')?.addEventListener('change', importBackup);
     },
@@ -1099,7 +1113,10 @@ function openTxForm(opts = {}) {
   };
 
   const draw = () => {
-    const isCard = d.type === 'despesa' && !!d.cardId;
+    const isCard = d.type !== 'transferencia' && !!d.cardId;
+    const isCredit = isCard && d.type === 'receita'; // estorno no cartão
+    const catType = isCredit ? 'despesa' : d.type;
+    if (d.type !== 'transferencia' && catById(d.categoryId)?.type !== catType) d.categoryId = S.categories.find((c) => c.type === catType)?.id;
     const titles = { despesa: 'Despesa', receita: 'Receita', transferencia: 'Transferência' };
     let sourceField = '';
     if (d.type === 'despesa') {
@@ -1108,7 +1125,10 @@ function openTxForm(opts = {}) {
         ${S.cards.length ? `<optgroup label="Cartões de crédito">${S.cards.map((c) => `<option value="card:${c.id}" ${d.cardId === c.id ? 'selected' : ''}>💳 ${esc(c.name)}</option>`).join('')}</optgroup>` : ''}
       </select></div>`;
     } else if (d.type === 'receita') {
-      sourceField = `<div class="field"><label>Conta</label><select name="source">${S.accounts.map((a) => `<option value="acc:${a.id}" ${a.id === d.accountId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>`;
+      sourceField = `<div class="field"><label>${isCredit ? 'Cartão (estorno)' : 'Conta'}</label><select name="source">
+        <optgroup label="Contas">${S.accounts.map((a) => `<option value="acc:${a.id}" ${!d.cardId && a.id === d.accountId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup>
+        ${S.cards.length ? `<optgroup label="Estorno em cartão">${S.cards.map((c) => `<option value="card:${c.id}" ${d.cardId === c.id ? 'selected' : ''}>💳 ${esc(c.name)}</option>`).join('')}</optgroup>` : ''}
+      </select></div>`;
     } else {
       sourceField = `<div class="field-row">
         <div class="field"><label>De</label><select name="source">${S.accounts.map((a) => `<option value="acc:${a.id}" ${a.id === d.accountId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
@@ -1117,10 +1137,10 @@ function openTxForm(opts = {}) {
     let invoiceHint = '';
     if (isCard) {
       const c = cardById(d.cardId);
-      if (c) invoiceHint = `<div class="muted small" style="margin:-4px 4px 0">Entra na fatura de <b>${monthLabel(invoiceKey(c, d.date || todayISO()))}</b>${d.rep === 'parcelar' ? ' (1ª parcela)' : ''}.</div>`;
+      if (c) invoiceHint = `<div class="muted small" style="margin:-4px 4px 0">${isCredit ? 'Crédito na fatura de' : 'Entra na fatura de'} <b>${monthLabel(invoiceKey(c, d.date || todayISO()))}</b>${d.rep === 'parcelar' ? ' (1ª parcela)' : ''}.</div>`;
     }
     let repField = '';
-    if (!editing) {
+    if (!editing && !isCredit) {
       const opts = isCard
         ? [['nao', 'À vista'], ['parcelar', 'Parcelado'], ['fixa', 'Fixa todo mês (assinatura)']]
         : [['nao', 'Não repetir'], ['fixa', 'Fixa (repete sem fim)'], ['repetir', 'Repetir um número de vezes']];
@@ -1143,15 +1163,16 @@ function openTxForm(opts = {}) {
         ${!editing ? `<div class="seg">${['despesa', 'receita', 'transferencia'].map((t) => `<button type="button" data-type="${t}" class="${d.type === t ? 'on t-' + t : ''}">${titles[t]}</button>`).join('')}</div>` : ''}
         <div class="field money"><label>${d.rep === 'parcelar' ? 'Valor total da compra' : 'Valor'}</label><input name="amount" inputmode="decimal" placeholder="0,00" value="${typeof d.amount === 'number' ? moneyInput(d.amount) : esc(d.amount)}" autocomplete="off"></div>
         <div class="field"><label>Descrição</label><input name="description" value="${esc(d.description)}" placeholder="${d.type === 'transferencia' ? 'Transferência' : 'Ex.: Almoço, Salário...'}"></div>
-        ${d.type !== 'transferencia' ? `<div class="field"><label>Categoria</label><select name="categoryId">${catOptions(d.type, d.categoryId)}</select></div>` : ''}
+        ${d.type !== 'transferencia' ? `<div class="field"><label>Categoria</label><select name="categoryId">${catOptions(catType, d.categoryId)}</select></div>` : ''}
         ${sourceField}
-        <div class="field"><label>${isCard ? 'Data da compra' : 'Data'}</label><input name="date" type="date" value="${d.date}"></div>
+        <div class="field"><label>${isCard && !isCredit ? 'Data da compra' : 'Data'}</label><input name="date" type="date" value="${d.date}"></div>
         ${invoiceHint}
         ${!isCard ? `<div class="field toggle-row"><span>${paidLabel}</span><label class="switch"><input type="checkbox" name="paid" ${d.paid ? 'checked' : ''}><i></i></label></div>` : ''}
         ${repField}
         ${instInfo}${recInfo}
         <div class="field"><label>Observação</label><input name="notes" value="${esc(d.notes || '')}" placeholder="Opcional"></div>
         <button class="btn" data-x="save">${editing ? 'Salvar alterações' : 'Adicionar'}</button>
+        ${editing && isPendable(editing) && !editing.paid ? `<button class="btn secondary" data-x="ics">📅 Adicionar ao Calendário</button>` : ''}
         ${editing ? `<button class="btn danger" data-x="delete">Excluir lançamento</button>` : ''}
       </div>`;
   };
@@ -1171,6 +1192,7 @@ function openTxForm(opts = {}) {
     } else if (b.dataset.x === 'close') closeSheet();
     else if (b.dataset.x === 'save') { read(); await saveTx(d, editing); }
     else if (b.dataset.x === 'delete') await deleteTx(editing);
+    else if (b.dataset.x === 'ics') calendarForTx(editing);
   });
   root.addEventListener('change', (e) => {
     if (['source', 'rep', 'date'].includes(e.target.name)) { read(); draw(); }
@@ -1182,7 +1204,8 @@ async function saveTx(d, editing) {
   const amount = parseMoney(d.amount);
   if (amount <= 0) return toast('Informe um valor maior que zero');
   if (d.type === 'transferencia' && d.accountId === d.toAccountId) return toast('Escolha contas diferentes');
-  if (d.type !== 'despesa') d.cardId = null;
+  if (d.type === 'transferencia') d.cardId = null;
+  if (d.type === 'receita' && d.cardId) d.rep = 'nao';
   if (!d.cardId && !d.accountId) return toast('Escolha uma conta');
 
   const base = {
@@ -1299,7 +1322,6 @@ async function deleteTx(t) {
 function openPayInvoice(cardId, K, editing) {
   const c = cardById(cardId);
   if (!c) return;
-  if (!S.accounts.length) return toast('Cadastre uma conta para pagar a fatura');
   const inv = invoice(c, K);
   const amount = editing ? editing.amount : inv.remaining;
   const sh = openSheet(`
@@ -1307,11 +1329,16 @@ function openPayInvoice(cardId, K, editing) {
     <div class="muted small" style="margin:-8px 0 12px">${esc(c.name)} · fatura de ${monthLabel(K).toLowerCase()} · total ${fmt(inv.total)}</div>
     <div class="form">
       <div class="field money"><label>Valor pago</label><input name="amount" inputmode="decimal" value="${moneyInput(amount)}"></div>
-      <div class="field"><label>Pagar com a conta</label><select name="accountId">${accOptions(editing?.accountId || c.accountId || S.accounts[0]?.id)}</select></div>
+      <div class="field toggle-row"><span>Descontar do saldo de uma conta</span><label class="switch"><input type="checkbox" name="fromAcc" ${!editing || editing.accountId ? 'checked' : ''}><i></i></label></div>
+      <div class="field" data-accf><label>Pagar com a conta</label><select name="accountId">${accOptions(editing?.accountId || c.accountId || S.accounts[0]?.id)}</select></div>
+      <div class="muted small" style="margin:-4px 4px 0">Desligue se a fatura já foi paga fora do app e o saldo da conta já está certo.</div>
       <div class="field"><label>Data do pagamento</label><input type="date" name="date" value="${editing?.date || todayISO()}"></div>
       <button class="btn" data-x="save">${editing ? 'Salvar' : 'Confirmar pagamento'}</button>
       ${editing ? '<button class="btn danger" data-x="delete">Excluir pagamento</button>' : ''}
     </div>`);
+  const syncAcc = () => { sh.querySelector('[data-accf]').classList.toggle('hidden', !sh.querySelector('[name=fromAcc]').checked); };
+  syncAcc();
+  sh.querySelector('[name=fromAcc]').addEventListener('change', syncAcc);
   sh.addEventListener('click', async (e) => {
     const x = e.target.closest('[data-x]')?.dataset.x;
     if (x === 'close') closeSheet();
@@ -1322,7 +1349,7 @@ function openPayInvoice(cardId, K, editing) {
     const t = {
       ...(editing || { id: uid(), createdAt: Date.now() }),
       type: 'fatura', cardId: c.id, invoiceMonth: K, amount: v, paid: true,
-      accountId: val(sh, '[name=accountId]'), date: val(sh, '[name=date]') || todayISO(),
+      accountId: sh.querySelector('[name=fromAcc]').checked ? val(sh, '[name=accountId]') : null, date: val(sh, '[name=date]') || todayISO(),
       description: `Fatura ${c.name}`,
     };
     await save('transactions', t);
@@ -1343,6 +1370,7 @@ function openAccountForm(id) {
       ${a ? '<div class="muted small" style="margin:-4px 4px 0">Alterar o saldo atual ajusta o saldo inicial da conta, sem criar lançamento.</div>' : ''}
       <div class="field"><label>Cor</label>${swatches('color', a?.color || COLORS[0], COLORS)}</div>
       <button class="btn" data-x="save">Salvar</button>
+      ${a ? `<button class="btn secondary" data-action="open-import" data-target="acc:${a.id}">📥 Importar extrato desta conta</button>` : ''}
       ${a ? '<button class="btn danger" data-x="delete">Excluir conta</button>' : ''}
     </div>`);
   bindSwatches(sh);
@@ -1700,7 +1728,8 @@ function openPlusMenu() {
       <button data-p="cartao"><span class="a-ic" style="background:var(--surface-2)">💳</span>Compra no cartão</button>
       <button data-p="aplicacao"><span class="a-ic" style="background:var(--surface-2)">📈</span>Aplicar</button>
       <button data-p="resgate"><span class="a-ic" style="background:var(--surface-2)">💰</span>Resgatar</button>
-    </div>`);
+    </div>
+    <div style="margin-top:12px"><button class="btn secondary" data-p="importar">📥 Importar extrato ou fatura</button></div>`);
   sh.addEventListener('click', (e) => {
     if (e.target.closest('[data-x]')) return closeSheet();
     const p = e.target.closest('[data-p]')?.dataset.p;
@@ -1710,6 +1739,7 @@ function openPlusMenu() {
       return openTxForm({ type: 'despesa', cardId: S.cards[0].id });
     }
     if (p === 'aplicacao' || p === 'resgate') return openInvMove(p);
+    if (p === 'importar') { closeSheet(); return startImport(); }
     if (p === 'transferencia' && S.accounts.length < 2) { toast('Você precisa de pelo menos 2 contas'); return openAccountForm(); }
     openTxForm({ type: p });
   });
@@ -1784,6 +1814,8 @@ const ROUTES = {
   mais: viewMore, contas: viewAccounts, investimentos: viewInvestments, investimento: viewInvestment,
   orcamentos: viewBudgets, metas: viewGoals, relatorios: viewReports, categorias: viewCategories, backup: viewBackup,
 };
+// Telas e ações extras (registradas por features.js)
+const registerView = (name, fn) => { ROUTES[name] = fn; };
 const TAB_OF = { '': 'home', inicio: 'home', lancamentos: 'tx', cartoes: 'cards', cartao: 'cards' };
 
 function parseRoute() {
@@ -1806,6 +1838,7 @@ function render() {
   const tab = TAB_OF[r.name] || 'more';
   $$('.tabbar [data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   v.after?.();
+  if (typeof updateBadge === 'function') updateBadge();
   window.scrollTo(0, scroll);
   UI.lastRoute = key;
 }
@@ -1872,7 +1905,7 @@ document.addEventListener('click', (e) => {
   if (!el) return;
   const fn = ACTIONS[el.dataset.action];
   if (!fn) return;
-  if (el.tagName !== 'A') e.preventDefault();
+  if (el.tagName !== 'A' || el.dataset.action !== 'show-pending') e.preventDefault();
   fn(el.dataset, el);
 });
 window.addEventListener('hashchange', () => { closeSheet(); render(); });
@@ -1907,4 +1940,4 @@ async function init() {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }
-init();
+document.addEventListener('DOMContentLoaded', init);

@@ -1,2 +1,12 @@
 .DS_Store
 *.log
+# Arquivos pessoais: extratos, faturas, backups e calendários nunca vão para o GitHub
+*.csv
+*.CSV
+*.ofx
+*.OFX
+*.qfx
+*.QFX
+*.json
+*.ics
+mj-cashflow-backup-*
