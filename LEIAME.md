@@ -25,3 +25,14 @@ Abra http://localhost:8000 no navegador.
 Importante: os dados ficam ligados ao endereço. Se o IP do Mac mudar, o app abre "vazio".
 Para uso definitivo, hospede em HTTPS (ex.: GitHub Pages) e instale a partir desse endereço.
 Faça backups com frequência (Mais → Backup e dados).
+
+## Versão publicada (GitHub Pages)
+Endereço: https://marcusvlajr.github.io/mj-cashflow/
+
+Para publicar uma atualização:
+```
+cd ~/Projetos/mj-cashflow
+git add -A && git commit -m "Atualização" && git push
+```
+Em 1–2 minutos o site atualiza. Ao mudar arquivos, aumente também a versão em `sw.js` (`mj-cashflow-v2` → `v3`)
+para o iPhone baixar a versão nova.
