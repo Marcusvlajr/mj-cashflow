@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1F3A"/>
+      <stop offset="0.55" stop-color="#0E4D4A"/>
+      <stop offset="1" stop-color="#0FA37F"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#F5B83D"/>
+      <stop offset="1" stop-color="#FFE08A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="820" cy="190" r="260" fill="#ffffff" opacity="0.06"/>
+  <circle cx="160" cy="900" r="220" fill="#000000" opacity="0.10"/>
+  <!-- M -->
+  <path d="M196 590 V300 L334 470 L472 300 V590" fill="none" stroke="#ffffff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- J -->
+  <path d="M740 300 V500 A90 90 0 0 1 560 500" fill="none" stroke="#ffffff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M660 300 H820" fill="none" stroke="#ffffff" stroke-width="64" stroke-linecap="round"/>
+  <!-- linha de crescimento -->
+  <path d="M196 790 L400 724 L560 768 L812 664" fill="none" stroke="url(#gold)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M726 650 L818 662 L786 748" fill="none" stroke="url(#gold)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
